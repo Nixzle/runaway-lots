@@ -1,6 +1,6 @@
 // Keeps a full copy of the app on the phone so it opens with no internet.
 // After changing any file below, run the tests: they print the new VERSION to paste here.
-const VERSION = 'd92f6786ad';
+const VERSION = '5620e79adf';
 const FILES = ['./', 'index.html', 'app.css', 'app.js', 'art.js', 'cards.js', 'engine.js', 'pics.js', 'pixel.ttf', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
 const CACHE = `runaway-lots-${VERSION}`;
 

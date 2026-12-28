@@ -102,10 +102,21 @@ const glass = (n, full) => px(`pint${n ? Math.max(1, Math.round(4 * Math.min(1, 
 const runner = (id, cls = '') => `<span class="runner ${cls}">${px(`${id}0`, 'step0')}${px(`${id}1`, 'step1')}</span>`;
 const face = (stack) => (E.isRacer(stack) ? px(`${stack}face`) : yesNo(stack));
 const tint = (stack) => `--c:var(--${stack});--c2:var(--${stack}2)`;
-const pic = (stack) => `<div class="pic" style="${tint(stack)}">${face(stack)}</div>`;
 const go = (label, a, ready = true) => `<button class="go" ${attr(a)} ${ready ? '' : 'disabled'}>${label}</button>`;
 const pressed = (on) => `aria-pressed="${!!on}"`;
 const parade = (cls = '') => `<div class="gallery ${cls}" aria-hidden="true"><div class="convoy">${['porter', 'C', 'S', 'H', 'D'].map((id) => runner(id, 'run')).join('')}</div></div>`;
+
+// People are always cream name tags. Racers are always their own colour with their suit. Nothing else uses either.
+const mark = (stack) => (E.isRacer(stack) ? suit(stack) : stack === 'Y' ? icon.yes : icon.no);
+const racer = (stack) => `<span class="racer ${E.isRacer(stack) ? '' : 'yn'}" style="${tint(stack)}">${mark(stack)}<b>${esc(nameOf(stack))}</b></span>`;
+const tags = (names) => `<span class="tags">${names.map((x) => `<span class="nametag">${esc(x)}</span>`).join('')}</span>`;
+const betsOf = (s, p) => s.tickets.filter((t) => t.p === p);
+const amount = (side) => (drinking() ? (side === 'safe' ? '1' : '2') : size(side));
+/** The two bets each person gets, as little coloured tickets. An empty box is a bet still to place. */
+const slots = (s, p) => `<span class="slots">${Array.from({ length: E.PER_PLAYER }, (_, i) => betsOf(s, p)[i]).map((t) => (t
+  ? `<span class="chip ${E.isRacer(t.stack) ? '' : 'yn'}" style="${tint(t.stack)}">${mark(t.stack)}${amount(t.side)}</span>` : '<span class="chip empty"></span>')).join('')}</span>`;
+const spoken = (s, p) => `${player(p)}, ${betsOf(s, p).map((t) => `${nameOf(t.stack)} ${size(t.side)}`).join(', ') || 'no bets yet'}`;
+const person = (s, p, corner = '') => `<span class="top"><b>${esc(player(p))}</b>${corner}</span>${slots(s, p)}`;
 
 const payTable = (stack) => game.rules[game.state.stakes][E.isRacer(stack) ? 'racer' : 'side'];
 function stacks(s, open) {
@@ -116,18 +127,17 @@ function stacks(s, open) {
       <span class="lot">${face(stack)}</span>
       <span><span class="name">${esc(nameOf(stack))} ${suit(stack)}</span>
       ${left ? `<span class="pays">${E.TIERS[tier]}<br>${['safe', 'risky'].map((x) => `${drinking() ? '' : `${size(x)} `}<b>${worth(pays[x][0])}</b>`).join(drinking() ? ' or ' : '<br>')}</span>` : '<span class="pays">Sold out</span>'}</span>
-    </button>`;
+      ${tier ? tags(E.backers(s, stack)) : ''}</button>`;
   }).join('')}</div>`;
 }
 
 function paddle(s, p, button) {
-  const n = E.count(s, p);
-  const inside = `<span class="no">${p + 1}</span><span class="who"><b>${esc(player(p))}</b><span>${n >= E.PER_PLAYER ? 'Has two' : plural(n, 'ticket')}</span></span><span class="money">${cash(s.players[p].cash)}</span>`;
+  const inside = person(s, p, `<span>${cash(s.players[p].cash)}</span>`);
   return `<li>${button
-    ? `<button class="paddle" ${attr({ t: 'buyer', p })} ${pressed(s.lot.buyer === p)} ${E.canBuy(s, p, s.lot.price) ? '' : 'disabled'}>${inside}</button>`
-    : `<div class="paddle">${inside}</div>`}</li>`;
+    ? `<button class="person" ${attr({ t: 'buyer', p })} ${pressed(s.lot.buyer === p)} ${E.canBuy(s, p, s.lot.price) ? '' : 'disabled'} aria-label="${esc(spoken(s, p))}, ${cash(s.players[p].cash)}">${inside}</button>`
+    : `<div class="person">${inside}</div>`}</li>`;
 }
-const paddles = (s, buttons) => `<ul class="paddles">${s.players.map((_, p) => paddle(s, p, buttons)).join('')}</ul>`;
+const paddles = (s, buttons) => `<ul class="people">${s.players.map((_, p) => paddle(s, p, buttons)).join('')}</ul>`;
 
 /** What a ticket pays. Rows where nothing happens are left out. */
 function odds(stack, tier) {
@@ -143,40 +153,53 @@ const block = (s, stack, line, extra = '') => `<section class="block" style="${t
     <div class="slip"><p class="line"><span>${line}</span>${extra}</p>${E.isRacer(stack) ? '' : `<p>${esc(question(s))}</p>`}${E.sold(s, stack) < E.TIERS.length ? odds(stack, E.sold(s, stack)) : ''}${form(s, stack)}</div></section>`;
 const tag = (s) => block(s, s.lot.stack, `${esc(nameOf(s.lot.stack))} ${suit(s.lot.stack)}, ${E.TIERS[E.sold(s, s.lot.stack)].toLowerCase()}`, `<button class="put" ${attr({ t: 'putBack' })}>Put back</button>`);
 
-/** Shout: call a racer, tap whoever wants in. The first hand up gets the best ticket. */
+/** What a bet does, in a sentence. Payouts somebody has changed get the full table instead. */
+function terms(s, stack, tier) {
+  const kind = E.isRacer(stack) ? 'racer' : 'side';
+  if (drinking() && JSON.stringify(payTable(stack)) === JSON.stringify(E.DEFAULTS.drinks[kind])) {
+    return `<p class="hint">${E.isRacer(stack) ? `If ${esc(nameOf(stack))} wins, give out what you bet. 1st in gives 1 extra. If it comes last, drink what you bet.` : `If the answer’s ${nameOf(stack)}, give out what you bet. If not, drink it.`}</p>`;
+  }
+  return tier < E.TIERS.length ? `<div class="slip"><p>${ORD[tier + 1]} in gets</p>${odds(stack, tier)}</div>` : '';
+}
+
+/** Hands up: call a racer, then tap the name of whoever wants in. Each tap is a finger. */
 function shout(s) {
-  const stack = s.call, at = E.STACKS.indexOf(stack), full = E.sold(s, stack) >= E.TIERS.length;
+  const stack = s.call, at = E.STACKS.indexOf(stack), taken = E.sold(s, stack), full = taken >= E.TIERS.length, done = E.bookFull(s);
   const next = [...E.STACKS.slice(at + 1), ...E.STACKS.slice(0, at)].find((k) => E.sold(s, k) < E.TIERS.length);
-  const ask = (k) => (E.isRacer(k) ? `who wants ${nameOf(k)}?` : `who says ${nameOf(k)}?`);
-  const title = ask(stack);
   const short = s.players.filter((_, p) => E.count(s, p) < E.PER_PLAYER).map((x) => x.name);
+  const tile = (x, p) => {
+    const t = s.tickets[E.betOn(s, stack, p)], can = t || (!full && E.count(s, p) < E.PER_PLAYER);
+    return `<li><button class="person" data-k="who ${p}" ${attr({ t: 'bet', stack, p, side: t?.side === 'safe' ? 'risky' : 'safe' })} ${pressed(t)} ${can ? '' : 'disabled'} aria-label="${esc(spoken(s, p))}">${person(s, p, t ? `<span>${ORD[t.tier + 1]} in</span>` : '')}</button></li>`;
+  };
+  const seat = (t) => `<li><span class="big">${ORD[t.tier + 1]}</span><span class="nametag">${esc(player(t.p))}</span><span>${size(t.side)}</span>
+      <button ${attr({ t: 'bet', stack, p: t.p, side: t.side })} aria-label="Take ${esc(player(t.p))} off ${esc(nameOf(stack))}">${icon.close}</button></li>`;
+  const racing = E.isRacer(stack);
   return {
-    title: title[0].toUpperCase() + title.slice(1),
+    head: racing ? `<span>Who wants <span class="keep">${suit(stack)} ${esc(nameOf(stack))}?</span></span>` : `<span><small>${esc(question(s))}</small>Who says ${nameOf(stack)}?</span>`,
     body: `<div class="calls" role="group" aria-label="Call a different one">${E.STACKS.map((k) => {
       const left = E.TIERS.length - E.sold(s, k);
-      return `<button style="${tint(k)}" ${attr({ t: 'call', stack: k })} ${pressed(k === stack)} aria-label="${esc(nameOf(k))}, ${left ? `${left} left` : 'full'}">${face(k)}<span class="seats">${'<i></i>'.repeat(3 - left)}${'<i class="free"></i>'.repeat(left)}</span></button>`;
+      return `<button style="${tint(k)}" ${attr({ t: 'call', stack: k })} ${pressed(k === stack)} aria-label="${esc(nameOf(k))}, ${left ? `${left} left` : 'full'}">${face(k)}<span class="what">${E.isRacer(k) ? suit(k) : nameOf(k)}</span><span class="seats">${'<i></i>'.repeat(3 - left)}${'<i class="free"></i>'.repeat(left)}</span></button>`;
     }).join('')}</div>
-      ${block(s, stack, full ? 'All three bets are taken' : `${ORD[E.sold(s, stack) + 1]} hand up gets`)}
-      <ul class="bettors">${s.players.map((x, p) => {
-        const t = s.tickets[E.betOn(s, stack, p)], n = E.count(s, p);
-        const button = (side) => `<button class="${side}" ${attr({ t: 'bet', stack, p, side })} ${pressed(t?.side === side)} aria-label="${esc(x.name)}, ${size(side)}" ${t || (!full && n < E.PER_PLAYER) ? '' : 'disabled'}>${size(side)}</button>`;
-        return `<li class="${t ? 'in' : ''}"><span class="who"><b>${esc(x.name)}</b><span>${t ? `${ORD[t.tier + 1]} in` : n >= E.PER_PLAYER ? 'Has two bets' : `${n} of ${E.PER_PLAYER} bets`}</span></span>${button('safe')}${button('risky')}</li>`;
-      }).join('')}</ul>
-      ${s.tickets.length ? `<button class="plain" ${attr({ t: 'closeBook' })}>Stop here: ${short.length > 2 ? `${short.length} players` : esc(list(short))} ${short.length > 1 ? 'miss' : 'misses'} out</button>` : ''}
+      <p class="how">${done ? 'Everyone has two bets.' : full ? `${esc(nameOf(stack))} is full. Go to the next one.` : `<b>Tap who’s in.</b> ${drinking() ? 'Twice for 2 fingers.' : 'Twice for risky.'}`}</p>
+      <ul class="people">${s.players.map(tile).join('')}</ul>
+      <section class="on" style="${tint(stack)}"><h2>Bets on ${racing ? suit(stack) : ''} ${esc(nameOf(stack))}<span>${taken} of ${E.TIERS.length}</span></h2>
+        ${taken ? `<ol>${s.tickets.filter((t) => t.stack === stack).sort((a, b) => a.tier - b.tier).map(seat).join('')}</ol>` : '<p>Nobody yet. The first three hands up are in.</p>'}
+        ${terms(s, stack, taken)}${form(s, stack)}</section>
+      ${s.tickets.length && !done ? `<button class="plain" ${attr({ t: 'closeBook' })}>Stop taking bets<small>Still to bet: ${esc(list(short))}</small></button>` : ''}
       <p class="hint">Too close to call? Fewest bets goes first, then lowest score. Whoever holds the phone goes last.</p>`,
-    main: next ? go(`Next: ${esc(ask(next))}`, { t: 'call', stack: next }) : '',
+    main: done ? go('Close the betting', { t: 'closeBook' }) : next ? go(`Next: ${E.isRacer(next) ? suit(next) : ''} ${esc(nameOf(next))}`, { t: 'call', stack: next }) : '',
   };
 }
 
 const lastSale = (s) => {
   const t = s.tickets.at(-1);
-  return t ? `<p class="last"><span class="stamp ${fresh === 'sell' ? 'slam' : ''}">Sold</span><span><b>${esc(ticketName(t))}</b>, ${size(t.side).toLowerCase()}, to <b>${esc(player(t.p))}</b>${t.price ? ` for <b>$${t.price}</b>` : ''}</span></p>` : '';
+  return t ? `<p class="last"><span class="stamp ${fresh === 'sell' ? 'slam' : ''}">Sold</span><span>${racer(t.stack)} ${size(t.side).toLowerCase()} to <span class="nametag">${esc(player(t.p))}</span>${t.price ? ` for <b>$${t.price}</b>` : ''}</span></p>` : '';
 };
 const hammer = (ready) => `<div class="row hammer">
   <button class="safe" ${attr({ t: 'sell', side: 'safe' })} ${ready ? '' : 'disabled'}>Sold, ${size('safe').toLowerCase()}</button>
   <button class="risky" ${attr({ t: 'sell', side: 'risky' })} ${ready ? '' : 'disabled'}>Sold, ${size('risky').toLowerCase()}</button></div>`;
 
-const ranks = (s) => `<ol class="ranks">${E.standings(s).map((x) => `<li class="${s.stage === 'final' && x.rank === 1 ? 'won' : ''}"><span class="big">${s.stage === 'final' && x.rank === 1 ? icon.crown : x.rank}</span><span>${esc(x.name)}${s.stakes === 'drinks' ? `<small>Drank ${fingers(x.drunk)}</small>` : ''}</span><span class="big">${s.stakes === 'drinks' ? score(x.cash) : cash(x.cash)}</span></li>`).join('')}</ol>`;
+const ranks = (s) => `<ol class="ranks">${E.standings(s).map((x) => `<li class="${s.stage === 'final' && x.rank === 1 ? 'won' : ''}"><span class="big">${s.stage === 'final' && x.rank === 1 ? icon.crown : x.rank}</span><span><span class="nametag">${esc(x.name)}</span>${s.stakes === 'drinks' ? `<small>Drank ${fingers(x.drunk)}</small>` : ''}</span><span class="big">${s.stakes === 'drinks' ? score(x.cash) : cash(x.cash)}</span></li>`).join('')}</ol>`;
 const score = (n) => (n > 0 ? `+${n}` : n < 0 ? `−${-n}` : '0');
 const leaders = (s) => { const top = E.standings(s).filter((x) => x.rank === 1); return top.length > 2 ? 'It’s level at the top' : `${list(top.map((x) => x.name))} ${top.length > 1 ? 'lead' : 'leads'}`; };
 /** End-of-night prizes. Left out when nobody earned one, or half the room did. */
@@ -191,7 +214,7 @@ const lineup = () => `<div class="lineup">${E.RACERS.map((r) => `<label style="$
 let pick = null; // the card being looked up during a race
 const SCREENS = {
   intro(s) {
-    const n = s.players.length, first = E.turnOrder(s)[0], grid = `<span style="white-space:nowrap">${E.RACERS.map((r) => suit(r)).join(' ')}</span>`;
+    const n = s.players.length, first = E.turnOrder(s)[0], cast = `<span class="lineup">${E.RACERS.map((r) => `<span style="${tint(r)}"><span class="pic">${face(r)}</span><span class="tab">${suit(r)}</span><b>${esc(nameOf(r))}</b></span>`).join('')}</span>`;
     const step = (big, text) => `<li><b class="big">${big}</b><span>${text}</span></li>`;
     const newcomers = s.race > 1 ? s.players.filter((x) => x.since === s.race).map((x) => x.name) : [];
     return {
@@ -203,9 +226,9 @@ const SCREENS = {
       + step(E.faceUpCards(n), 'more cards go face up with the twos. Sort them by suit')
       + step(13, 'spare cards go in a line, face down. That’s the track. Turn up 1, 8 and 13: the stars')
       + step(4, 'more go side by side across the far end. They’re the finish, and mark the four lanes')
-      + step(4, `racers stand next to card 3, one in each lane, facing the finish: ${grid}`)
+      + step(4, `racers stand next to card 3, one in each lane, facing the finish. Mark each with its suit, in this order:${cast}`)
     : step(13, 'cards back in the track, with 1, 8 and 13 face up')
-      + step(4, `racers back next to card 3, standing up and facing the finish: ${grid}`)
+      + step(4, `racers back next to card 3, standing up and facing the finish:${cast}`)
       + step(4, 'twos come out of the race deck. Shuffle the rest')
       + step(1, 'card from it to each player, so everyone holds 3')
       + step(E.faceUpCards(n), 'cards are left. Lay them face up with the twos, by suit')}</ol>
@@ -218,16 +241,14 @@ const SCREENS = {
     };
   },
   bets(s) {
-    if (E.bookFull(s)) {
-      return { title: 'Everyone has two bets', body: (s.mode === 'shout' ? '' : lastSale(s)) + holders(s), main: go('Close the book', { t: 'closeBook' }) };
-    }
     if (s.mode === 'shout') return shout(s);
+    if (E.bookFull(s)) return { title: 'Everyone has two bets', body: lastSale(s) + holders(s), main: go('Close the betting', { t: 'closeBook' }) };
     if (s.queue) {
       const [now, ...later] = s.queue;
       if (s.lot) return { title: `${player(now)}: ${size('safe').toLowerCase()} or ${size('risky').toLowerCase()}?`, body: tag(s), main: hammer(true).replaceAll('Sold, ', 'Take it ') };
       return {
-        title: `${player(now)} picks a ticket`,
-        body: `${lastSale(s)}<p class="hint">${later.length ? `Next: ${esc(later.slice(0, 4).map(player).join(', '))}${later.length > 4 ? '…' : ''}` : 'Last pick of the race.'}</p>${stacks(s, true)}`,
+        title: `${player(now)} picks a bet`,
+        body: `${lastSale(s)}<p class="hint">${later.length ? `Next: ${esc(later.slice(0, 4).map(player).join(', '))}${later.length > 4 ? '…' : ''}` : 'Last pick of the race.'}</p>${stacks(s, true)}${paddles(s, false)}`,
       };
     }
     if (s.lot) {
@@ -242,7 +263,7 @@ const SCREENS = {
     const funded = E.topBid(s) >= 1;
     return {
       title: funded ? 'Pick a ticket to sell' : 'Nobody left can bid',
-      body: `${lastSale(s)}${paddles(s, false)}${stacks(s, funded)}`,
+      body: `${lastSale(s)}${stacks(s, funded)}${paddles(s, false)}`,
       main: `<button class="${funded ? '' : 'go'}" ${attr({ t: 'quiet' })}>${funded ? 'Room’s gone quiet: give out the rest' : 'Give out the rest for free'}</button>`,
     };
   },
@@ -250,7 +271,7 @@ const SCREENS = {
     const left = E.undoubled(s).length;
     return {
       title: 'Double one bet each',
-      body: `<p class="hint">Last race. The doubled bet wins twice as much, and loses twice as much.</p>${s.players.map((x, p) => (!E.count(s, p) ? '' : `<section class="holder"><h2>${esc(x.name)}</h2><div class="pickone">${s.tickets.map((t, i) => (t.p !== p ? '' : `<button ${attr({ t: 'double', i })} ${pressed(t.double)}><b>${esc(nameOf(t.stack))}</b>${seat(t.tier)}, ${size(t.side).toLowerCase()}${t.double ? ', doubled' : ''}</button>`)).join('')}</div></section>`)).join('')}`,
+      body: `<p class="hint">Last race. The doubled bet wins twice as much, and loses twice as much.</p>${s.players.map((x, p) => (!E.count(s, p) ? '' : `<section class="holder"><h2 class="nametag">${esc(x.name)}</h2><div class="pickone">${s.tickets.map((t, i) => (t.p !== p ? '' : `<button ${attr({ t: 'double', i })} ${pressed(t.double)}>${racer(t.stack)}<span>${size(t.side)}${t.double ? ', doubled' : ''}</span></button>`)).join('')}</div></section>`)).join('')}`,
       main: go(left ? `${plural(left, 'player')} still to choose` : 'Lock in the doubles', { t: 'doublesDone' }, !left),
     };
   },
@@ -265,17 +286,16 @@ const SCREENS = {
   race(s) {
     const place = E.places(s.results), over = E.raceOver(s), tie = E.canTie(s), lastOut = s.results.at(-1)?.r;
     const known = E.settled(s, game.rules.bets[s.bets[s.race - 1]]);
-    const sideBet = `<section class="ask side"><p class="q">${esc(question(s))}</p><div class="choice">
-          <button ${attr({ t: 'answer', v: true })} ${pressed(s.answer === true)}>Yes</button>
-          <button ${attr({ t: 'answer', v: false })} ${pressed(s.answer === false)}>No</button></div>${over && s.answer === null ? `<p class="hint">${known === null ? 'If it never happened, it’s a No.' : `That’s a ${known ? 'Yes' : 'No'}.`}</p>` : ''}</section>`;
-    const same = tie.length ? `<div class="same"><span class="hint">Out at the same moment as ${esc(nameOf(lastOut))}?</span>${tie.map((r) => `<button ${attr({ t: 'result', r, how: 'out', tied: true })}>${esc(nameOf(r))} too</button>`).join('')}</div>` : '';
+    const answer = (k, v) => `<button ${attr({ t: 'answer', v })} ${pressed(s.answer === v)}><span class="top">${mark(k)}${nameOf(k)}</span>${tags(E.backers(s, k))}</button>`;
+    const sideBet = `<section class="ask"><p class="q">${esc(question(s))}</p><div class="choice side">${answer('Y', true)}${answer('N', false)}</div>${over && s.answer === null ? `<p class="hint">${known === null ? 'If it never happened, it’s a No.' : `That’s a ${known ? 'Yes' : 'No'}.`}</p>` : ''}</section>`;
+    const same = tie.length ? `<div class="same"><span class="hint">Out at the same moment as ${esc(nameOf(lastOut))}?</span>${tie.map((r) => `<button ${attr({ t: 'result', r, how: 'out', tied: true })}>${suit(r)} ${esc(nameOf(r))} too</button>`).join('')}</div>` : '';
     if (over) {
       const order = [...E.RACERS].sort((a, b) => place[a] - place[b]);
       const winner = order[0], right = E.backers(s, winner), sorry = [...new Set(order.filter((r) => place[r] === 4).flatMap((r) => E.backers(s, r)))].filter((x) => !right.includes(x));
       return {
         title: `${nameOf(winner)} wins!`,
         body: `<div class="podium ${fresh === 'result' ? 'rise' : ''}">${order.map((r, i) => `<div class="at${place[r]}" style="${tint(r)};order:${[2, 1, 3, 4][i]}">${runner(r, place[r] === 1 ? 'run' : 'idle')}<span class="step"><b class="big">${ORD[place[r]]}</b>${esc(nameOf(r))}</span></div>`).join('')}</div>
-        <p>${right.length ? `<b>${esc(list(right))}</b> called it.` : `Nobody backed ${esc(nameOf(winner))}.`}${sorry.length ? ` Bad luck, ${esc(list(sorry))}.` : ''}</p>${same}${sideBet}`,
+        <div class="called">${right.length ? `<span>Backed the winner</span>${tags(right)}` : `<span>Nobody backed ${esc(nameOf(winner))}</span>`}${sorry.length ? `<span>Backed last place</span>${tags(sorry)}` : ''}</div>${same}${sideBet}`,
         main: go(s.answer === null ? 'Answer the side bet' : drinking() ? 'Settle the bets' : 'Pay out', { t: 'pay' }, s.answer !== null),
       };
     }
@@ -284,7 +304,7 @@ const SCREENS = {
       const right = place[r]
         ? `<div class="place"><b class="big ${fresh === 'result' && r === lastOut ? 'slam' : ''}">${ORD[place[r]]}</b><span>${how === 'out' ? 'Out' : 'Finished'}</span></div>`
         : `<div class="choice"><button ${attr({ t: 'result', r, how: 'home' })} aria-label="${esc(nameOf(r))} finished">Finished</button><button ${attr({ t: 'result', r, how: 'out' })} aria-label="${esc(nameOf(r))} is out">Out</button></div>`;
-      return `<div class="lane ${place[r] ? 'done' : ''}" style="${tint(r)}">${pic(r)}<div class="who"><b>${esc(nameOf(r))} ${suit(r)}</b><span>${on.length ? esc(on.join(', ')) : 'No bets'}</span></div>${right}</div>`;
+      return `<div class="lane ${place[r] ? 'done' : ''}" style="${tint(r)}"><div class="pic">${face(r)}<span class="what">${suit(r)}</span></div><b class="big">${esc(nameOf(r))}</b>${right}${on.length ? tags(on) : '<span class="sub">No bets</span>'}</div>`;
     };
     const [does, also] = pick ? LOOKUP[pick] : [], swept = game.last === 'sweep' && BACK[s.sweeps - 1];
     return {
@@ -300,21 +320,22 @@ const SCREENS = {
     const { p, left } = s.gives[0], can = E.canTake(s, game.rules);
     return {
       title: `${player(p)} gives out ${left}`,
-      body: `<p class="hint">${esc(player(p))} picks, you tap. One tap is one finger, and nobody goes over ${game.rules.cap} in a race.</p>
-        <ul class="glasses">${s.players.map((x, i) => (i === p ? '' : `<li><button ${attr({ t: 'give', p: i })} ${can.includes(i) ? '' : 'disabled'}>${glass(s.load[i], game.rules.cap)}<span class="who"><b>${esc(x.name)}</b><span>${can.includes(i) ? (x.drunk ? `Had ${x.drunk} tonight` : 'Nothing yet tonight') : 'That’s the limit'}</span></span><b class="big">${s.load[i]}</b></button></li>`)).join('')}</ul>`,
+      body: `<p class="hint">${betsOf(s, p).filter((t) => E.value(t, s, game.rules) > 0).map((t) => racer(t.stack)).join(' ')} paid off, so ${esc(player(p))} picks who drinks. Each tap is one finger, up to ${game.rules.cap} each.</p>
+        <ul class="glasses">${s.players.map((x, i) => (i === p ? '' : `<li><button ${attr({ t: 'give', p: i })} ${can.includes(i) ? '' : 'disabled'}>${glass(s.load[i], game.rules.cap)}<span class="who"><b class="nametag">${esc(x.name)}</b><span>${can.includes(i) ? (x.drunk ? `Had ${x.drunk} tonight` : 'Nothing yet tonight') : 'That’s the limit'}</span></span><b class="big">${s.load[i]}</b></button></li>`)).join('')}</ul>`,
       main: `<button ${attr({ t: 'mercy' })}>Let them off the ${left > 1 ? `last ${left}` : 'last one'}</button>`,
     };
   },
   payout(s) {
     const place = E.places(s.results);
-    const why = (t) => (E.isRacer(t.stack) ? ORD[place[t.stack]] : (t.stack === 'Y') === s.answer ? 'right' : 'wrong');
-    const lines = (p) => s.tickets.filter((t) => t.p === p).map((t) => { const v = E.value(t, s, game.rules); return `<div class="line"><span>${esc(bet(t))}: ${why(t)}${t.double ? ', doubled' : ''}</span><span class="money ${v > 0 ? 'up' : v < 0 ? 'down' : ''}">${drinking() ? score(v) : gain(v)}</span></div>`; }).join('') || '<p class="sub">Sat this one out</p>';
+    const why = (t) => (E.isRacer(t.stack) ? ['', 'won', 'came 2nd', 'came 3rd', 'came last'][place[t.stack]] : (t.stack === 'Y') === s.answer ? 'was right' : 'was wrong');
+    const lines = (p) => s.tickets.filter((t) => t.p === p).map((t) => { const v = E.value(t, s, game.rules); return `<div class="line"><span>${racer(t.stack)} ${why(t)}${t.double ? ', doubled' : ''}</span><span class="money ${v > 0 ? 'up' : v < 0 ? 'down' : ''}">${drinking() ? (v ? worth(v) : 'Nothing') : gain(v)}</span></div>`; }).join('') || '<p class="sub">Sat this one out</p>';
     const main = go(s.race === E.RACES ? 'Show the winner' : `Go to race ${s.race + 1}`, { t: 'next' });
     if (drinking()) {
+      const handed = (p) => s.load[p] - Math.min(game.rules.cap, Math.max(0, -s.paid[p].won)); // the rest of the glass came from winners
       return {
         title: `Drink up! ${leaders(s)}`,
-        body: s.players.map((x, p) => ({ ...x, p })).sort((a, b) => s.load[b.p] - s.load[a.p]).map(({ p, name, cash: now }) => `<section class="holder pour">${glass(s.load[p], game.rules.cap)}<div><div class="line"><h2>${esc(name)}</h2><b class="${s.load[p] ? 'must' : 'sub'}">${s.load[p] ? fingers(s.load[p]) : 'Nothing'}</b></div>
-          ${lines(p)}<div class="line sub"><span>Score tonight</span><span>${score(now)}</span></div></div></section>`).join(''),
+        body: s.players.map((x, p) => ({ ...x, p })).sort((a, b) => s.load[b.p] - s.load[a.p]).map(({ p, name, cash: now }) => `<section class="holder pour">${glass(s.load[p], game.rules.cap)}<div><div class="line"><h2 class="nametag">${esc(name)}</h2><b class="big ${s.load[p] ? 'must' : 'sub'}">${s.load[p] ? `Drinks ${s.load[p]}` : 'Safe'}</b></div>
+          ${lines(p)}${handed(p) ? `<div class="line"><span>Given by the others</span><span class="down">Drink ${handed(p)}</span></div>` : ''}<div class="line sub"><span>Score tonight</span><span>${score(now)}</span></div></div></section>`).join(''),
         main,
       };
     }
@@ -322,7 +343,7 @@ const SCREENS = {
       title: `Pay up! ${leaders(s)}`,
       body: E.standings(s).map(({ p, name }) => {
         const { before, won, after } = s.paid[p];
-        return `<section class="holder"><div class="line"><h2>${esc(name)}</h2><span class="money"><span class="sub">${cash(before)} ${won < 0 ? '−' : '+'} ${cash(Math.abs(won))} =</span> ${cash(after)}</span></div>
+        return `<section class="holder"><div class="line"><h2 class="nametag">${esc(name)}</h2><span class="money"><span class="sub">${cash(before)} ${won < 0 ? '−' : '+'} ${cash(Math.abs(won))} =</span> ${cash(after)}</span></div>
           ${lines(p)}${before + won < 0 ? '<p class="sub">Couldn’t cover the loss, so they stop at $0.</p>' : ''}</section>`;
       }).join(''),
       main,
@@ -339,8 +360,8 @@ const SCREENS = {
   },
 };
 
-const holders = (s) => s.players.map((x, p) => `<section class="holder"><div class="line"><h2>${esc(x.name)}</h2><span class="money">${drinking() ? (x.drunk ? `${fingers(x.drunk)} so far` : '') : cash(x.cash)}</span></div>
-  ${s.tickets.filter((t) => t.p === p).map((t) => `<div class="line"><span>${esc(bet(t))}${t.double ? ', doubled' : ''}</span>${t.price ? `<span class="sub">paid $${t.price}</span>` : ''}</div>`).join('') || '<p class="sub">No bets yet</p>'}</section>`).join('');
+const holders = (s) => s.players.map((x, p) => `<section class="holder"><div class="line"><h2 class="nametag">${esc(x.name)}</h2><span class="sub">${drinking() ? (x.drunk ? `Drank ${x.drunk} so far` : '') : cash(x.cash)}</span></div>
+  ${betsOf(s, p).map((t) => `<div class="line"><span>${racer(t.stack)} ${size(t.side)}${t.double ? ', doubled' : ''}</span><span class="sub">${t.price ? `Paid $${t.price}` : s.mode === 'shout' ? seat(t.tier) : ''}</span></div>`).join('')}${E.count(s, p) < E.PER_PLAYER && s.stage === 'bets' ? `<p class="sub">${plural(E.PER_PLAYER - E.count(s, p), 'bet')} left</p>` : E.count(s, p) ? '' : '<p class="sub">No bets</p>'}</section>`).join('');
 
 // ---- set-up ----
 let offline = 'Saving a copy for offline use…', showRules = false;
@@ -359,6 +380,7 @@ const setup = () => `<main class="first">
       ${prefs.players.length > MIN ? `<button data-ui="drop" data-v="${i}" aria-label="Remove player ${i + 1}">${icon.close}</button>` : ''}</li>`).join('')}${prefs.players.length < MAX ? '<li><button class="plain" data-ui="add">Add a player</button></li>' : ''}</ul>
     ${setupError ? `<p class="warn" id="setup-error">${esc(setupError.text)}</p>` : ''}
     ${prefs.players.length < MAX ? '' : '<p class="hint">More than eight? Pair people up to share a name and two bets.</p>'}
+    <h2>The racers</h2><p class="hint">Rename them after your toys. Each keeps its suit all night.</p>${lineup()}
     <button class="tonight" data-ui="rules" aria-expanded="${showRules}"><span><b>${prefs.stakes === 'drinks' ? 'Playing for drinks' : 'Playing for pretend money'}</b><small>${MODES[prefs.mode]}, three races</small></span><span>${showRules ? 'Done' : 'Change'}</span></button>
     ${showRules ? `<section class="ask">${choices('stakes', 'Playing for', [['drinks', 'Drinks'], ['money', 'Pretend money']], prefs.stakes === 'drinks'
     ? `Bets are 1 or 2 fingers. A finger is a finger’s width of beer, cider or a soft drink. With wine or spirits, make it a sip. Nobody drinks more than ${prefs.rules.cap} a race.`
@@ -367,7 +389,6 @@ const setup = () => `<main class="first">
     shout: 'You call a racer, and the first three hands up are in. First in gets the best odds.',
     draft: 'Players pick one bet each in turn order, then one more in reverse.',
     auction: 'Players bid for each ticket.' }[prefs.mode])}
-    <h2>The racers</h2>${lineup()}
     <button class="plain" data-ui="settings">All the payouts and side bets</button></section>` : ''}
     <div class="row"><button class="plain" data-ui="how">How to play</button><button class="plain" data-ui="cards">The cards</button></div>
     ${iPhone && !installed && !oneFile ? '<section class="ask"><h2>Add it to your Home Screen first</h2><p>Tap Share, then Add to Home Screen, and open it from there while you still have internet. Names and settings you enter in Safari may not carry over.</p></section>' : ''}
@@ -394,7 +415,7 @@ let fresh = '', shown = '';
 let tapped = null; // the last button used, so focus (and VoiceOver) can return to it after a redraw
 let settled = 0; // when a new screen has been up long enough to take taps
 /** Names a button in a way that survives a redraw: "+1" is the same button at any price. */
-const keyOf = (b) => (b.dataset.ui ? `${b.dataset.ui} ${b.dataset.v ?? ''}`
+const keyOf = (b) => (b.dataset.k ? b.dataset.k : b.dataset.ui ? `${b.dataset.ui} ${b.dataset.v ?? ''}`
   : b.dataset.do.includes('"price"') ? b.getAttribute('aria-label') : b.dataset.do);
 function draw(event = '') {
   fresh = event;
@@ -406,12 +427,12 @@ function draw(event = '') {
   const scroll = $app.querySelector('main')?.scrollTop ?? 0;
   if (!s) $app.innerHTML = setup();
   else {
-    const { title, says, body, main = '' } = SCREENS[s.stage](s);
+    const { title, head, says, body, main = '' } = SCREENS[s.stage](s);
     $app.innerHTML = `<header class="host"><div class="caller">${px(event === 'sell' || event === 'closeBook' ? 'talk' : 'auctioneerface')}<p aria-label="Race ${s.race} of ${E.RACES}">${icon.flag}${s.race}/${E.RACES}</p></div>
-        <h1 class="bubble ${says ? 'says' : ''}" tabindex="-1">${says ?? esc(title)}</h1></header>
+        <h1 class="bubble ${says ? 'says' : ''}" tabindex="-1">${says ?? head ?? esc(title)}</h1></header>
       <main>${body}</main>
       <footer class="dock">${warning()}${main}<div class="tools">
-        <button data-ui="undo">${icon.undo}Undo</button><button data-ui="book">${icon.book}Book</button><button data-ui="cards">${icon.cards}Cards</button>${soundButton()}</div></footer>`;
+        <button data-ui="undo">${icon.undo}Undo</button><button data-ui="book">${icon.book}Bets</button><button data-ui="cards">${icon.cards}Cards</button>${soundButton()}</div></footer>`;
   }
   if (view === shown) $app.querySelector('main').scrollTop = scroll;
   else settled = performance.now() + 400; // a double tap must not press whatever replaced the button
@@ -454,7 +475,7 @@ let ending = false, roster = [];
 const SHEETS = {
   book: () => {
     const s = game.state;
-    return ['The book', `${s.stage === 'final' ? '' : `<section class="ask"><h2>Side bet</h2><p class="q">${esc(question(s))}</p></section>`}${s.race > 1 && s.stage !== 'final' ? `<h3>Scores so far</h3>${ranks(s)}` : ''}<h3>Bets this race</h3>${holders(s)}
+    return ['Who bet what', `${s.stage === 'final' ? '' : `<section class="ask"><h2>Side bet</h2><p class="q">${esc(question(s))}</p></section>`}${s.race > 1 && s.stage !== 'final' ? `<h3>Scores so far</h3>${ranks(s)}` : ''}<h3>Bets this race</h3>${holders(s)}
       ${ending ? '<p class="warn">End this game? You can go back to it until you start another.</p><div class="row"><button data-ui="keep">Keep playing</button><button class="go" data-ui="end">End game</button></div>' : '<button class="plain" data-ui="ask-end">End this game</button>'}`];
   },
   cards: () => {
